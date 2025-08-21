@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Virtual Lock Puzzle</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --lock-body-bg: #8d99ae;
+            --lock-shackle-bg: #d9d99d;
+            --tumbler-bg: #2b2d42;
+            --tumbler-text: #edf2f4;
+            --highlight-color: #ef233c;
+            --success-color: #2a9d8f;
+            --bezel-light: #a7b2c5;
+            --bezel-dark: #6f7a8b;
+            --error-color: #d90429;
+        }
+        body {
+            font-family: 'Roboto Mono', monospace;
+            touch-action: manipulation; /* Prevent double-tap zoom on mobile */
+        }
+        .font-orbitron {
+            font-family: 'Orbitron', sans-serif;
+        }
+        .lock-container {
+            perspective: 1000px;
+        }
+        .lock-body {
+            background: linear-gradient(145deg, var(--bezel-light), var(--bezel-dark));
+            box-shadow:
+                inset 0 2px 4px rgba(0,0,0,0.3),
+                0 10px 20px rgba(0,0,0,0.4);
+            transform-style: preserve-3d;
+        }
+        .shackle {
+            width: 75%;
+            height: 12rem; /* h-48 */
+            border: 1.5rem solid var(--lock-shackle-bg); /* border-[24px] */
+            border-bottom: 0;
+            box-shadow: 0 -5px 15px rgba(0,0,0,0.2) inset;
+            transition: transform 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55);
+            transform-origin: bottom center;
+        }
+        .shackle.unlocked {
+            transform: translateY(-50%) rotate(15deg);
+        }
+        .tumbler-viewport {
+            height: 4rem; /* h-16 */
+            overflow: hidden;
+            background-color: var(--tumbler-bg);
+            border: 2px solid var(--bezel-dark);
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.7);
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .tumbler-reel {
+            transition: transform 0.3s ease-out;
+        }
+        .tumbler-number {
+            height: 4rem; /* h-16 */
+            user-select: none;
+        }
+        .target-line {
+            position: absolute;
+            top: 50%;
+            left: -10px;
+            right: -10px;
+            height: 3px;
+            background-color: var(--highlight-color);
+            transform: translateY(-50%);
+            box-shadow: 0 0 5px var(--highlight-color);
+            z-index: 10;
+            transition: background-color 0.2s, box-shadow 0.2s;
+        }
+        .tumbler-viewport.locked {
+             border: 2px solid var(--success-color);
+             box-shadow: inset 0 0 10px var(--success-color), 0 0 10px var(--success-color);
+        }
+        .tumbler-viewport.locked .target-line {
+            background-color: var(--success-color);
+            box-shadow: 0 0 5px var(--success-color);
+        }
+        .shake-error {
+            animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        .btn-action {
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .btn-action:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 10px rgba(0,0,0,0.15);
+        }
+        .btn-action:active {
+            transform: translateY(1px);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .modal-overlay {
+            transition: opacity 0.3s ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-gray-800 text-white flex items-center justify-center min-h-screen p-4">
+
+    <div id="game-container" class="w-full max-w-6xl mx-auto flex flex-col md:flex-row gap-8 md:gap-12">
+        
+        <!-- Left Column: Info & Controls -->
+        <div class="w-full md:w-1/3 flex flex-col gap-8">
+            <header>
+                <h1 class="font-orbitron text-4xl text-center mb-2 text-red-400 drop-shadow-lg">Virtual Lock</h1>
+                <p class="text-center text-gray-400 mb-6">Find the sequence and crack the code!</p>
+            
+                <!-- Instructions -->
+                <div class="bg-gray-900/50 p-4 rounded-lg shadow-xl backdrop-blur-sm text-sm">
+                    <h3 class="font-orbitron text-lg text-center mb-2 text-red-300">How to Play</h3>
+                    <ul class="list-disc list-inside text-gray-300 space-y-1">
+                        <li>You must find the secret <span class="font-bold text-white">sequence</span> to solve the tumblers in order.</li>
+                        <li>Click the top/bottom of a tumbler to change its number.</li>
+                        <li>If you find the correct number for the correct tumbler, it will lock in place.</li>
+                        <li>If you touch a tumbler <span class="font-bold text-red-400">out of sequence</span>, your progress will reset!</li>
+                    </ul>
+                </div>
+            </header>
+            <!-- Controls -->
+            <footer>
+                <div class="bg-gray-900/50 p-4 rounded-lg shadow-xl backdrop-blur-sm">
+                    <div class="flex justify-between items-center mb-4">
+                        <div class="font-orbitron">
+                            <span class="text-gray-400">TIME:</span>
+                            <span id="timer" class="text-2xl text-red-400">0.00</span>
+                        </div>
+                        <div class="flex items-center">
+                            <label for="difficulty" class="mr-2 text-gray-400">DIFFICULTY:</label>
+                            <select id="difficulty" class="bg-gray-700 border border-gray-600 rounded-md px-2 py-1 text-white focus:outline-none focus:ring-2 focus:ring-red-500">
+                                <option value="easy">Easy (3)</option>
+                                <option value="medium" selected>Medium (4)</option>
+                                <option value="hard">Hard (5)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <button id="start-btn" class="btn-action w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-lg text-xl font-orbitron">
+                        START GAME
+                    </button>
+                </div>
+            </footer>
+        </div>
+
+        <!-- Right Column: Lock -->
+        <main class="w-full md:w-2/3 flex items-center justify-center">
+            <div class="lock-container">
+                <div class="relative w-full max-w-xs mx-auto">
+                    <div id="shackle" class="shackle absolute bottom-full left-1/2 -translate-x-1/2 rounded-t-full"></div>
+                    <div class="lock-body w-full p-6 rounded-2xl">
+                        <div id="tumblers-container" class="relative flex justify-center items-center gap-2 md:gap-4">
+                            <!-- Tumblers will be injected here -->
+                            <div class="target-line"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+    </div>
+
+    <!-- Success Modal -->
+    <div id="success-modal" class="modal-overlay fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 hidden z-50">
+        <div class="bg-gray-800 border-2 border-green-500 rounded-lg shadow-2xl p-8 text-center max-w-sm w-full transform transition-all scale-95 opacity-0">
+            <h2 class="text-3xl font-orbitron text-green-400 mb-4">LOCK OPENED!</h2>
+            <p class="text-lg mb-2">Your time:</p>
+            <p id="final-time" class="text-4xl font-bold text-white mb-6">12.34s</p>
+            <p class="text-gray-400 mb-6">You cracked the code. Well done!</p>
+            <button id="play-again-btn" class="btn-action w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg text-xl font-orbitron">
+                PLAY AGAIN
+            </button>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // DOM Elements
+            const tumblersContainer = document.getElementById('tumblers-container');
+            const startBtn = document.getElementById('start-btn');
+            const difficultySelect = document.getElementById('difficulty');
+            const timerEl = document.getElementById('timer');
+            const shackle = document.getElementById('shackle');
+            const successModal = document.getElementById('success-modal');
+            const modalContent = successModal.querySelector('div');
+            const finalTimeEl = document.getElementById('final-time');
+            const playAgainBtn = document.getElementById('play-again-btn');
+
+            // Game State
+            let combination = [];
+            let sequence = [];
+            let currentTumblerValues = [];
+            let lockedTumblers = [];
+            let nextInSequence = 0;
+            let timerInterval;
+            let startTime;
+            let gameActive = false;
+            
+            // Sound Synthesis using Tone.js
+            const sounds = {
+                click: new Tone.Synth({
+                    oscillator: { type: 'sine', frequency: 'C5' },
+                    envelope: { attack: 0.005, decay: 0.1, sustain: 0, release: 0.1 }
+                }).toDestination(),
+                snap: new Tone.MetalSynth({
+                    frequency: 300, envelope: { attack: 0.001, decay: 0.1, release: 0.05 },
+                    harmonicity: 5.1, modulationIndex: 32, resonance: 4000, octaves: 1.5
+                }).toDestination(),
+                unlock: new Tone.Player("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA").toDestination(),
+                error: new Tone.Synth({
+                    oscillator: { type: 'square', frequency: 'C3' },
+                    envelope: { attack: 0.01, decay: 0.2, sustain: 0.1, release: 0.1 }
+                }).toDestination()
+            };
+            
+            // --- Game Setup ---
+            
+            const getDifficultyConfig = () => {
+                const difficulty = difficultySelect.value;
+                switch (difficulty) {
+                    case 'easy': return { tumblers: 3 };
+                    case 'medium': return { tumblers: 4 };
+                    case 'hard': return { tumblers: 5 };
+                    default: return { tumblers: 4 };
+                }
+            };
+            
+            // Fisher-Yates shuffle for creating the sequence
+            const shuffleArray = (array) => {
+                for (let i = array.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [array[i], array[j]] = [array[j], array[i]];
+                }
+                return array;
+            };
+
+            const generatePuzzle = (length) => {
+                combination = Array.from({ length }, () => Math.floor(Math.random() * 10));
+                const indices = Array.from({ length }, (_, i) => i);
+                sequence = shuffleArray(indices);
+            };
+
+            const createTumbler = (index) => {
+                const viewport = document.createElement('div');
+                viewport.className = 'tumbler-viewport relative w-16 h-16 rounded-lg';
+                viewport.dataset.index = index;
+
+                const reel = document.createElement('div');
+                reel.className = 'tumbler-reel';
+                
+                for (let j = 0; j < 2; j++) {
+                    for (let i = 0; i < 10; i++) {
+                        const numberDiv = document.createElement('div');
+                        numberDiv.className = 'tumbler-number flex items-center justify-center text-4xl font-bold text-gray-200';
+                        numberDiv.textContent = i;
+                        reel.appendChild(numberDiv);
+                    }
+                }
+                
+                viewport.appendChild(reel);
+                tumblersContainer.insertBefore(viewport, tumblersContainer.querySelector('.target-line'));
+
+                viewport.addEventListener('click', (e) => {
+                    if (!gameActive || lockedTumblers[index]) return;
+                    
+                    const rect = viewport.getBoundingClientRect();
+                    const clickY = e.clientY - rect.top;
+                    const direction = clickY < rect.height / 2 ? -1 : 1;
+                    
+                    handleTumblerClick(index, direction);
+                });
+            };
+
+            const initGame = () => {
+                gameActive = false;
+                clearInterval(timerInterval);
+                timerEl.textContent = '0.00';
+                startBtn.textContent = 'START GAME';
+                startBtn.disabled = false;
+                shackle.classList.remove('unlocked');
+                hideSuccessModal();
+                
+                const config = getDifficultyConfig();
+                tumblersContainer.innerHTML = '<div class="target-line"></div>';
+                
+                generatePuzzle(config.tumblers);
+                currentTumblerValues = Array(config.tumblers).fill(0);
+                lockedTumblers = Array(config.tumblers).fill(false);
+                nextInSequence = 0;
+                
+                for (let i = 0; i < config.tumblers; i++) {
+                    createTumbler(i);
+                }
+                console.log('New Combination:', combination.join(''));
+                console.log('Sequence:', sequence.join(' -> '));
+            };
+
+            // --- Game Logic ---
+
+            const startGame = () => {
+                if (gameActive) return;
+                Tone.start();
+                gameActive = true;
+                startTime = Date.now();
+                startBtn.textContent = '...CRACKING...';
+                startBtn.disabled = true;
+                timerInterval = setInterval(updateTimer, 10);
+            };
+
+            const handleTumblerClick = (index, direction) => {
+                // Check if this is the correct tumbler in the sequence
+                if (index !== sequence[nextInSequence]) {
+                    resetProgress();
+                    return;
+                }
+
+                sounds.click.triggerAttackRelease('C5', '8n');
+                
+                let newValue = (currentTumblerValues[index] + direction + 10) % 10;
+                currentTumblerValues[index] = newValue;
+                
+                const reel = tumblersContainer.querySelectorAll('.tumbler-reel')[index];
+                const numberHeight = reel.querySelector('.tumbler-number').offsetHeight;
+                const currentOffset = -newValue * numberHeight;
+                reel.style.transform = `translateY(${currentOffset}px)`;
+                
+                if (newValue === combination[index]) {
+                    lockTumbler(index);
+                }
+            };
+
+            const resetProgress = () => {
+                sounds.error.triggerAttackRelease('C3', '8n');
+                gameActive = false; // Briefly pause to prevent spam
+                
+                // Add shake animation to the whole lock body
+                const lockBody = document.querySelector('.lock-body');
+                lockBody.classList.add('shake-error');
+                
+                setTimeout(() => {
+                    lockedTumblers.fill(false);
+                    nextInSequence = 0;
+                    const viewports = tumblersContainer.querySelectorAll('.tumbler-viewport');
+                    viewports.forEach(vp => vp.classList.remove('locked'));
+                    lockBody.classList.remove('shake-error');
+                    gameActive = true;
+                }, 500);
+            };
+
+            const lockTumbler = (index) => {
+                if (lockedTumblers[index]) return;
+                
+                sounds.snap.triggerAttackRelease('4n');
+                lockedTumblers[index] = true;
+                nextInSequence++;
+                const viewport = tumblersContainer.querySelectorAll('.tumbler-viewport')[index];
+                viewport.classList.add('locked');
+                
+                checkWinCondition();
+            };
+
+            const checkWinCondition = () => {
+                if (nextInSequence === combination.length) {
+                    endGame();
+                }
+            };
+
+            const endGame = () => {
+                gameActive = false;
+                clearInterval(timerInterval);
+                sounds.unlock.start();
+                
+                const finalTime = ((Date.now() - startTime) / 1000).toFixed(2);
+                timerEl.textContent = finalTime;
+                finalTimeEl.textContent = `${finalTime}s`;
+                
+                shackle.classList.add('unlocked');
+                startBtn.textContent = 'CRACKED!';
+                
+                setTimeout(showSuccessModal, 800);
+            };
+
+            // --- UI & Timer ---
+            
+            const updateTimer = () => {
+                if (!gameActive) return;
+                const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
+                timerEl.textContent = elapsedTime;
+            };
+
+            const showSuccessModal = () => {
+                successModal.classList.remove('hidden');
+                setTimeout(() => {
+                    successModal.style.opacity = '1';
+                    modalContent.style.opacity = '1';
+                    modalContent.style.transform = 'scale(1)';
+                }, 10);
+            };
+            
+            const hideSuccessModal = () => {
+                successModal.style.opacity = '0';
+                modalContent.style.opacity = '0';
+                modalContent.style.transform = 'scale(0.95)';
+                setTimeout(() => {
+                    successModal.classList.add('hidden');
+                }, 300);
+            };
+
+            // --- Event Listeners ---
+            
+            startBtn.addEventListener('click', startGame);
+            difficultySelect.addEventListener('change', initGame);
+            playAgainBtn.addEventListener('click', initGame);
+
+            // Initial game setup
+            initGame();
+        });
+    </script>
+</body>
+</html>
